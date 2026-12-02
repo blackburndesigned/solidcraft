@@ -509,6 +509,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "about?: {edge|face: [x,y,z], body?} (the edge or round face the turn is about, kept as a reference so the turn follows it when an earlier step moves the body; axis gives the turn's sense, and with origin the line used when the edge is not found); ",
             "angle?: angle expr; ",
             "origin?: [x,y,z] (length exprs or numbers in world coordinates; default: the body's component's origin, the world origin at the root); ",
+            "frame?: {face?: [x,y,z], body?: name, x?: [x,y,z], y?: [x,y,z], z?: [x,y,z], place?: centroid|point} (translate and axis are along this frame, then stored as the world move; a planar face gives Z as its outward normal and X, Y in the face, a cylinder gives Z along its axis; place sets origin to the face centre or the picked point when origin is omitted); ",
             "matrix?: rigid row-major 3x4 or 4x4, flat or rows (instead of translate/axis/angle/origin); ",
             "tolerance?: matrix rotation tolerance (default 1e-9, at most 1e-3); ",
             "copy?: bool (default false; true keeps originals and transforms copies); ",
@@ -3389,6 +3390,10 @@ fn finger_joint(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn move_bodies(s: &mut Session, p: &Value) -> Result<Value> {
+    // A nested call does not pass through `frames::to_local`. The outermost call already
+    // resolved the frame there; this covers a call that still carries one.
+    let framed = super::move_frame::resolve(s, p)?;
+    let p = framed.as_ref().unwrap_or(p);
     let normalized = move_matrix_params(p)?;
     let p = normalized.as_ref().unwrap_or(p);
     let cmd = "solid.move";

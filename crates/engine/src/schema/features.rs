@@ -1281,7 +1281,48 @@ pub enum MoveMatrix {
     Rows4([[f64; 4]; 4]),
 }
 
-/// Move or copy bodies, rotating about an origin before translating, in world coordinates.
+/// Where a Move/Copy frame puts its turn when `origin` is omitted.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveFramePlace {
+    /// The face's centre. On a cylinder, the centre projected onto the axis.
+    Centroid,
+    /// The point given by `face`, on the face or on the cylinder axis.
+    Point,
+}
+
+/// Axes for `translate` and `axis`. Give a face, or `x`, `y` and `z`. The move is stored in world axes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MoveFrame {
+    /// A point on a planar face or a cylinder, in world millimetres. Z follows the face's outward
+    /// normal, or the cylinder's axis. X and Y lie across that direction.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Point3")]
+    pub face: Option<Point3>,
+    /// The body that face belongs to. Default: every body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Explicit X axis, with `y` and `z`, instead of `face`.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Direction3")]
+    pub x: Option<Direction3>,
+    /// Explicit Y axis. It must point along `z × x`.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Direction3")]
+    pub y: Option<Direction3>,
+    /// Explicit Z axis.
+    #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Direction3")]
+    pub z: Option<Direction3>,
+    /// Turn pivot when `origin` is omitted. Needs `face`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<MoveFramePlace>,
+}
+
+/// Move or copy bodies, rotating about an origin before translating.
+/// Distances and the rotation axis are in world coordinates, or along `frame` when one is given.
+/// A frame is stored as that same world move.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct MoveParams {
@@ -1293,7 +1334,8 @@ pub struct MoveParams {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Vec<u64>>")]
     pub occurrences: Option<Vec<Vec<u64>>>,
-    /// Translation after rotation; default zero. Coordinates are lengths.
+    /// Translation after rotation; default zero. Coordinates are lengths, in world axes, or along
+    /// `frame` when `frame` is given.
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "PointExpr3")]
     pub translate: Option<PointExpr3>,
@@ -1302,8 +1344,9 @@ pub struct MoveParams {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "PointExpr3")]
     pub origin: Option<PointExpr3>,
-    /// Non-zero rotation direction in world coordinates. Default: world Z when `origin` is given,
-    /// else the moved body's component's Z, which is world Z for bodies at the root.
+    /// Non-zero rotation direction. Default: world Z when `origin` is given, else the moved body's
+    /// component's Z, which is world Z for bodies at the root. With `frame`, this direction is
+    /// along the frame and is stored as the world direction.
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Direction3")]
     pub axis: Option<Direction3>,
@@ -1318,6 +1361,9 @@ pub struct MoveParams {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "AngleExpr")]
     pub angle: Option<AngleExpr>,
+    /// Orientation of `translate` and `axis`. A face or three axes. Stored as the world move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<MoveFrame>,
     /// Rigid matrix instead of translate, origin, axis and angle. Scales, shears and mirrors are refused.
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "MoveMatrix")]

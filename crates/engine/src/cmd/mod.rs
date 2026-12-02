@@ -231,6 +231,7 @@ mod metadata;
 mod model_selection;
 pub(crate) mod motion;
 mod motion_simulate;
+pub mod move_frame;
 mod notes;
 mod parts;
 mod plugin;

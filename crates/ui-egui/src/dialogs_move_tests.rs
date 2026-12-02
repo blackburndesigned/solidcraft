@@ -3277,3 +3277,66 @@ fn escape_while_move_computes_cancels_the_operation_not_the_places() {
     assert!(h.app.dialog.is_none(), "and closes the dialog, as before");
     assert_eq!(h.app.session.model.state().bodies.len(), 1, "nothing was applied");
 }
+
+/// Orientation Face aims the triad at a tilted planar face. Z distance and a drag along that
+/// normal both move in the face's frame, and World puts the triad back.
+#[test]
+fn the_triad_follows_a_tilted_face() {
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20, "body_name": "Body1"})).unwrap();
+    s.execute("solid.move", &json!({"bodies": ["Body1"], "origin": [10, 10, 10], "axis": [0, 1, 0], "angle": "30 deg"})).unwrap();
+    let (index, point, normal) = {
+        let state = s.model.state();
+        let owner = state.body("Body1").unwrap();
+        let mut face: Option<(usize, Vec3, Vec3)> = None;
+        for index in 0..owner.body.face_count() {
+            let Some(plane) = owner.body.planar_face(index) else { continue };
+            let Some(axes) = solidcraft_engine::cmd::move_frame::axes_of_plane(&plane) else { continue };
+            if axes[2].x.abs().max(axes[2].y.abs()).max(axes[2].z.abs()) > 0.999 {
+                continue;
+            }
+            if face.as_ref().is_none_or(|(_, _, normal)| axes[2].z > normal.z) {
+                let point = solidcraft_engine::cmd::move_frame::face_mesh_centroid(&owner.mesh(), index).unwrap_or(plane.origin);
+                face = Some((index, point, axes[2]));
+            }
+        }
+        face.expect("a tilted face")
+    };
+    let mut app = SolveApp::new(s, Services::default());
+    app.start("solid.move");
+    let mut d = app.dialog.clone().unwrap();
+    d.inputs[0].items = vec![Sel::Body { name: "Body1".into() }];
+    d.extra.insert("orient".into(), json!("face"));
+    d.inputs.push(crate::selection::SelInput::new("move.align_to", crate::selection::PLANAR_FACES | crate::selection::FACES, false));
+    d.inputs.last_mut().unwrap().items = vec![Sel::Face { body: "Body1".into(), index, point }];
+    refresh_align(&app, &mut d);
+    let shown = triad(&app, &d).unwrap();
+    assert!(shown.frame[2].dist(normal) < 1e-6, "Z follows the face normal {:?}, got {:?}", normal, shown.frame[2]);
+    assert!(shown.frame[0].dot(normal).abs() < 1e-6 && shown.frame[1].dot(normal).abs() < 1e-6, "X and Y lie in the face");
+    if let Kind::Move { z, .. } = &mut d.kind {
+        *z = "10 mm".into();
+    }
+    let p = params(&app, &d).unwrap();
+    let frame_z = p["frame"]["z"].as_array().unwrap();
+    assert!((frame_z[2].as_f64().unwrap() - normal.z).abs() < 1e-6, "the command is told the face frame");
+    assert_eq!(p["translate"][2], "10 mm", "Z distance is along the face, not world Z");
+    if let Kind::Move { x, y, z, .. } = &mut d.kind {
+        *x = "0 mm".into();
+        *y = "0 mm".into();
+        *z = "0 mm".into();
+    }
+    drag(
+        &app,
+        &mut d,
+        crate::gizmo::Drag { handle: crate::gizmo::Handle::Axis(2), change: Change::Translate(normal * 4.0), started: true, done: true },
+    );
+    let Kind::Move { x, y, z, .. } = &d.kind else { panic!("move") };
+    let read = |text: &str| crate::length_input::eval(&app.session.doc, text, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    assert!(read(x).abs() < 1e-6 && read(y).abs() < 1e-6, "a drag along the normal does not add X or Y ({x}, {y})");
+    assert!((read(z) - 4.0).abs() < 1e-5, "the drag is 4 mm of Z distance, got {z}");
+    d.extra.remove("orient");
+    d.extra.remove("align_frame");
+    d.inputs.retain(|input| input.label != "move.align_to");
+    let world = triad(&app, &d).unwrap();
+    assert!(world.frame[0].dist(Vec3::X) < 1e-9 && world.frame[2].dist(Vec3::Z) < 1e-9, "World puts the triad back on the world axes");
+}

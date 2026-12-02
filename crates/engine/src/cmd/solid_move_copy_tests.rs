@@ -778,3 +778,125 @@ fn a_turn_about_an_edge_of_a_body_in_a_turned_component_is_taken() {
         assert!(after.max.z > 11.0 || after.min.z < -1.0, "{with_root_box}: {after:?}");
     }
 }
+
+fn mass_centre(s: &Session, name: &str) -> Vec3 {
+    solidcraft_kernel::measure(&s.world_state().unwrap().body(name).unwrap().body).unwrap().centroid
+}
+
+/// A point on a tilted planar face of `body`, and that face's outward normal.
+fn tilted_face(s: &Session, body: &str) -> (Vec3, Vec3) {
+    let state = s.model.state();
+    let owner = state.body(body).unwrap();
+    let mut best: Option<(usize, Vec3)> = None;
+    for index in 0..owner.body.face_count() {
+        let Some(plane) = owner.body.planar_face(index) else { continue };
+        let Some(axes) = crate::cmd::move_frame::axes_of_plane(&plane) else { continue };
+        let normal = axes[2];
+        if normal.x.abs().max(normal.y.abs()).max(normal.z.abs()) > 0.999 {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(_, previous)| normal.z > previous.z) {
+            best = Some((index, normal));
+        }
+    }
+    let (index, normal) = best.expect("the turned body has a tilted planar face");
+    let point = crate::cmd::move_frame::face_mesh_centroid(&owner.mesh(), index).expect("the face has a centre");
+    (point, normal)
+}
+
+fn face_point(point: Vec3) -> Value {
+    json!([point.x, point.y, point.z])
+}
+
+/// Move a body along a tilted face's normal and across that face. The distance stays a
+/// parameter, and a later tilt of the reference face does not move the body again.
+#[test]
+fn a_body_moves_along_a_tilted_face_and_across_it() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "height", "expression": "10 mm"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [40, 0, 0], "body_name": "Wedge"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Wedge"], "origin": [45, 5, 5], "axis": [0, 1, 0], "angle": "30 deg"}));
+    let (point, normal) = tilted_face(&s, "Wedge");
+    let before = mass_centre(&s, "Block");
+    let reply =
+        run(&mut s, "solid.move", json!({"bodies": ["Block"], "frame": {"face": face_point(point), "body": "Wedge"}, "translate": [0, 0, "height"]}));
+    let along = mass_centre(&s, "Block") - before;
+    assert!(along.dist(normal * 10.0) < 1e-5, "10 mm along the normal {normal:?}, got {along:?}");
+    let feature = s.doc.feature(reply["feature"].as_u64().unwrap()).unwrap();
+    let solidcraft_doc::FeatureKind::Move { translate, .. } = &feature.kind else { panic!("move feature") };
+    let stored: Vec<f64> = translate.iter().map(|expr| s.doc.eval(expr, solidcraft_doc::expr::Kind::Length).unwrap()).collect();
+    let stored = Vec3::new(stored[0], stored[1], stored[2]);
+    assert!(stored.dist(normal * 10.0) < 1e-5, "the feature stores the world move {stored:?}");
+    assert!(!s.doc.to_json().contains("\"frame\""), "the saved design has the resolved move, not the face");
+
+    run(&mut s, "parameters.change", json!({"name": "height", "expression": "20 mm"}));
+    let grown = mass_centre(&s, "Block") - before;
+    assert!(grown.dist(normal * 20.0) < 1e-4, "the distance follows the parameter, got {grown:?}");
+
+    run(&mut s, "solid.move", json!({"bodies": ["Wedge"], "origin": [45, 5, 5], "axis": [0, 1, 0], "angle": "15 deg"}));
+    let parked = mass_centre(&s, "Block");
+    assert!((parked - before).dist(normal * 20.0) < 1e-4, "a later tilt of the reference face leaves the move where it was");
+
+    let again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    assert!(mass_centre(&again, "Block").dist(parked) < 1e-6, "reopening the design rebuilds the same placement");
+}
+
+/// The same face frame moves a copy and leaves the original behind, and a sideways distance stays in the face.
+#[test]
+fn a_copy_moves_across_a_tilted_face() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [40, 0, 0], "body_name": "Wedge"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Wedge"], "origin": [45, 5, 5], "axis": [0, 1, 0], "angle": "30 deg"}));
+    let (point, normal) = tilted_face(&s, "Wedge");
+    let before = mass_centre(&s, "Block");
+    let reply = run(
+        &mut s,
+        "solid.move",
+        json!({"bodies": ["Block"], "copy": true, "frame": {"face": face_point(point), "body": "Wedge"}, "translate": ["10 mm", 0, 0]}),
+    );
+    assert!(mass_centre(&s, "Block").dist(before) < 1e-6, "the original stays");
+    let copy = created(&reply);
+    let across = mass_centre(&s, &copy) - before;
+    assert!((across.len() - 10.0).abs() < 1e-5, "the copy moves 10 mm, got {across:?}");
+    assert!(across.dot(normal).abs() < 1e-5, "that 10 mm stays in the face, got {across:?}");
+    assert!((volume(s.world_state().unwrap().body(&copy).unwrap()) - 1000.0).abs() < 1e-4);
+}
+
+/// Explicit axes, a cylinder axis, and the refusals.
+#[test]
+fn a_move_frame_accepts_axes_and_a_cylinder_and_refuses_a_bad_face() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"}));
+    let z = Vec3::new(0.6, 0.8, 0.0);
+    let x = Vec3::new(0.8, -0.6, 0.0);
+    let y = z.cross(x);
+    let before = mass_centre(&s, "Block");
+    run(
+        &mut s,
+        "solid.move",
+        json!({"bodies": ["Block"], "frame": {"x": [x.x, x.y, x.z], "y": [y.x, y.y, y.z], "z": [z.x, z.y, z.z]}, "translate": [0, 0, 10]}),
+    );
+    assert!(mass_centre(&s, "Block").dist(before + z * 10.0) < 1e-6);
+
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "body_name": "Shaft"}));
+    let at = mass_centre(&s, "Block");
+    run(&mut s, "solid.move", json!({"bodies": ["Block"], "frame": {"face": [5.0, 0.0, 10.0], "body": "Shaft"}, "translate": [0, 0, 15]}));
+    let lifted = mass_centre(&s, "Block") - at;
+    assert!(
+        lifted.dist(Vec3::new(0.0, 0.0, 15.0)) < 1e-5 || lifted.dist(Vec3::new(0.0, 0.0, -15.0)) < 1e-5,
+        "along the cylinder axis, got {lifted:?}"
+    );
+
+    let err = |s: &mut Session, p: Value| s.execute("solid.move", &p).unwrap_err().to_string();
+    assert!(err(&mut s, json!({"bodies": ["Block"], "frame": {"face": [0, 0, 1000]}, "translate": [0, 0, 1]})).contains("planar"));
+    assert!(
+        err(&mut s, json!({"bodies": ["Block"], "matrix": [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0]], "frame": {"z": [0, 0, 1]}})).contains("matrix")
+    );
+    assert!(err(&mut s, json!({"bodies": ["Block"], "frame": {"x": [1, 0, 0], "y": [0, 1, 0], "z": [1, 0, 0]}})).contains("parallel"));
+    assert!(err(&mut s, json!({"bodies": ["Block"], "frame": {"x": [1, 0, 0], "y": [0, 0, 1], "z": [0, 1, 0]}})).contains("right-handed"));
+    run(&mut s, "solid.sphere", json!({"radius": 10, "body_name": "Ball"}));
+    assert!(err(&mut s, json!({"bodies": ["Block"], "frame": {"face": [10, 0, 0], "body": "Ball"}, "translate": [0, 0, 1]})).contains("planar"));
+}

@@ -4,8 +4,10 @@
 //! so far, and the next type moves the bodies on from where it left them: one solid.move holds
 //! the whole chain.
 //!
-//! The triad lies along the world's axes, and each ring turns the bodies about the world axis it
-//! shows, on top of the turns already made. So the angles apply in the order they were dragged
+//! The triad lies along the world's axes, or along a face when Orientation is Face: Z follows
+//! the face's outward normal (or a cylinder's axis) and X and Y lie across it. Each ring turns
+//! the bodies about the axis it shows, on top of the turns already made. So the angles apply in
+//! the order they were dragged
 //! (`order`): a drag on a ring changes its own angle alone and the angle reads what was dragged.
 //! Where no sum of angles can make a turn, the turns so far go into the move made so far and the
 //! angle starts over (`bake_turn`).
@@ -23,7 +25,10 @@ use solidcraft_engine::geom::prelude::*;
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
 use crate::gizmo::{self, Change, Drag};
-use crate::selection::{AXIS_PICKS, BODIES, EDGES, FACES, ORIGIN, SNAP_POINTS, SelInput, VERTICES};
+use crate::selection::{AXIS_PICKS, BODIES, EDGES, FACES, ORIGIN, PLANAR_FACES, SNAP_POINTS, SelInput, VERTICES};
+
+/// The Align to input: a planar face or a cylinder that orients the triad.
+const ALIGN: &str = "move.align_to";
 
 pub const TYPES: [&str; 5] = ["Free Move", "Translate", "Rotate", "Point to Point", "Point to Position"];
 pub const FREE: usize = 0;
@@ -90,6 +95,7 @@ pub fn type_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
 
 /// Change the Move Type to `m`, keeping the move made so far.
 fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
+    let align = align_sel(d).cloned().or_else(|| saved_align(d));
     // A type whose picks are missing or whose values don't evaluate adds nothing.
     if let Ok(Step::Made(p)) = step(app, d)
         && let Ok(made) = transform(app, &p)
@@ -108,6 +114,7 @@ fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
         d.extra.remove(key);
     }
     d.active = if bodies_empty(d) { 0 } else { 1.min(d.inputs.len() - 1) };
+    restore_align(d, align);
 }
 
 /// What the dialog moves ([`OBJECTS`]): an edited Move feature moves bodies.
@@ -772,11 +779,16 @@ fn bodies_center(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
 /// What a Free Move turns about: the picked pivot, else the kept one (editing: the stored
 /// origin, in the world), else the bodies' centre.
 fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
-    if let Some(p) = sel_point(app, d, items(d, 1).first()) {
+    if let Some(p) = sel_point(app, d, pivot_item(d)) {
         return Some(p);
     }
     if let Some(a) = d.extra.get("pivot").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()) {
         return Some(Vec3::new(a[0], a[1], a[2]));
+    }
+    if place_on_face(d)
+        && let Some(at) = align_point(d, "centroid")
+    {
+        return Some(at);
     }
     bodies_center(app, d)
 }
@@ -784,7 +796,7 @@ fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
 /// Whether the move turns about the origin an edited move stored: its stored values, expressions
 /// included, mean that. The triad still sits on the bodies, as that origin can be far from them.
 fn kept_turn(d: &Dialog) -> bool {
-    d.extra.contains_key("pivot") && items(d, 1).is_empty()
+    d.extra.contains_key("pivot") && d.inputs.iter().find(|i| i.label == "Pivot").is_none_or(|i| i.items.is_empty())
 }
 
 /// Where the bodies' centre is after the move as it stands.
@@ -969,6 +981,13 @@ enum Step {
 
 /// The rigid transform of solid.move parameters: the turn about the supplied origin, then the translation.
 fn transform(app: &SolveApp, p: &Value) -> Result<Mat, String> {
+    let owned;
+    let p = if p.get("frame").is_some() {
+        owned = world_of_frame(app, p)?;
+        &owned
+    } else {
+        p
+    };
     let value = |v: &Value, f: fn(&SolveApp, &str) -> Result<f64, String>| match v {
         Value::String(e) => f(app, e),
         Value::Number(n) => n.as_f64().ok_or_else(|| "not a number".to_string()),
@@ -1000,6 +1019,7 @@ fn with_transform(mut p: Value, m: &Mat) -> Value {
         o.remove("angle");
         o.remove("origin");
         o.remove("about");
+        o.remove("frame");
     }
     if th.abs() > 1e-12 {
         p["origin"] = json!([mm(0.0), mm(0.0), mm(0.0)]);
@@ -1104,7 +1124,48 @@ fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
             p["translate"] = num(at - from);
         }
     }
+    if matches!(*mode, FREE | TRANSLATE)
+        && let Some(frame) = d.extra.get("align_frame")
+        && let (Some(x), Some(y), Some(z)) = (frame.get("x"), frame.get("y"), frame.get("z"))
+    {
+        p["frame"] = json!({"x": x, "y": y, "z": z});
+    }
     Ok(Step::Made(p))
+}
+
+/// Distances and the axis of `p` written in world axes. The dialog's fields are along the face.
+fn world_of_frame(app: &SolveApp, p: &Value) -> Result<Value, String> {
+    let frame = p.get("frame").ok_or("frame")?;
+    let read = |key: &str| -> Result<Vec3, String> {
+        let a = frame.get(key).and_then(Value::as_array).ok_or_else(|| "frame axes".to_string())?;
+        let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| "frame axes".to_string());
+        Ok(Vec3::new(n(0)?, n(1)?, n(2)?))
+    };
+    let [x, y, z] = [read("x")?, read("y")?, read("z")?];
+    let number = |v: &Value| match v {
+        Value::String(e) => len(app, e),
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()).ok_or_else(|| "not a number".to_string()),
+        _ => Err("not a number".to_string()),
+    };
+    let t = match p.get("translate").and_then(Value::as_array) {
+        Some(a) if a.len() == 3 => Vec3::new(number(&a[0])?, number(&a[1])?, number(&a[2])?),
+        _ => Vec3::ZERO,
+    };
+    let world = x * t.x + y * t.y + z * t.z;
+    let mut out = p.clone();
+    out["translate"] = json!([mm(world.x), mm(world.y), mm(world.z)]);
+    if let Some(axis) = p.get("axis").and_then(Value::as_array).filter(|a| a.len() == 3) {
+        let local = Vec3::new(number(&axis[0])?, number(&axis[1])?, number(&axis[2])?);
+        out["axis"] = json!([
+            x.x * local.x + y.x * local.y + z.x * local.z,
+            x.y * local.x + y.y * local.y + z.y * local.z,
+            x.z * local.x + y.z * local.y + z.z * local.z
+        ]);
+    }
+    if let Some(obj) = out.as_object_mut() {
+        obj.remove("frame");
+    }
+    Ok(out)
 }
 
 /// An axis line: origin axes and sketch lines, a straight or circular body edge, or a cylinder,
@@ -1174,13 +1235,15 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
     if !matches!(*mode, FREE | TRANSLATE) || bodies_empty(d) {
         return None;
     }
-    let t = Vec3::new(len(app, x).unwrap_or(0.0), len(app, y).unwrap_or(0.0), len(app, z).unwrap_or(0.0));
+    let local = Vec3::new(len(app, x).unwrap_or(0.0), len(app, y).unwrap_or(0.0), len(app, z).unwrap_or(0.0));
+    let frame = align_basis(d);
+    let shift = frame[0] * local.x + frame[1] * local.y + frame[2] * local.z;
     let on_body = if kept_turn(d) { moved_centre(app, d) } else { None };
     let center = match on_body {
         Some(at) => at,
-        None => pivot(app, d)? + t,
+        None => pivot(app, d)? + shift,
     };
-    Some(gizmo::Triad::world(center, true, *mode == FREE))
+    Some(gizmo::Triad { frame, ..gizmo::Triad::world(center, true, *mode == FREE) })
 }
 
 /// Rotate's ring lies on the selected axis, level with the picked bodies' centre.
@@ -1264,12 +1327,14 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag) {
     // Once the ring has turned, a drag back to where it started is a real zero.
     let turning = d.extra.contains_key("ring_set");
     let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let frame = align_basis(d);
     let Kind::Move { x, y, z, rx, ry, rz, .. } = &mut d.kind else { return };
     match g.change {
         Change::Translate(t) => {
-            *x = crate::length_input::model(&app.session.doc, v0[0] + t.x);
-            *y = crate::length_input::model(&app.session.doc, v0[1] + t.y);
-            *z = crate::length_input::model(&app.session.doc, v0[2] + t.z);
+            let local = Vec3::new(t.dot(frame[0]), t.dot(frame[1]), t.dot(frame[2]));
+            *x = crate::length_input::model(&app.session.doc, v0[0] + local.x);
+            *y = crate::length_input::model(&app.session.doc, v0[1] + local.y);
+            *z = crate::length_input::model(&app.session.doc, v0[2] + local.z);
         }
         Change::Rotate { axis, angle } => {
             let i = axis.min(2);
@@ -1405,6 +1470,164 @@ pub fn for_feature(
         "saved_axes".into(),
         json!({"keep": !carry.is_empty(), "bodies": bodies.iter().map(|b| b.to_string()).collect::<Vec<_>>(), "carry": carry, "leave": leave}),
     );
+}
+
+/// Orientation row for Free Move and Translate: World, or a face (or cylinder) the triad follows.
+pub fn orientation_row(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui) {
+    let Kind::Move { mode, .. } = d.kind else { return };
+    if !matches!(mode, FREE | TRANSLATE) {
+        return;
+    }
+    let mut orient = usize::from(face_orient(d));
+    let before = orient;
+    choice_row(ui, "move.orientation", "move_orient", &mut orient, &["move.orientation.world", "move.orientation.face"]);
+    if orient != before {
+        if orient == 1 {
+            d.extra.insert("orient".into(), json!("face"));
+        } else {
+            d.extra.remove("orient");
+            d.extra.remove("align_frame");
+            d.extra.remove("align_place");
+            d.extra.remove("align_saved");
+        }
+        ensure_align_input(d, orient == 1);
+    } else {
+        ensure_align_input(d, false);
+    }
+    refresh_align(app, d);
+    if face_orient(d) && align_sel(d).is_some() && d.extra.contains_key("align_frame") {
+        let mut place = usize::from(place_on_face(d));
+        let was = place;
+        choice_row(ui, "move.triad_on", "move_place", &mut place, &["move.triad_on.selection", "move.triad_on.face"]);
+        if place != was {
+            if place == 1 {
+                d.extra.insert("align_place".into(), json!("face"));
+            } else {
+                d.extra.remove("align_place");
+            }
+        }
+    }
+}
+
+/// Recompute the face frame from the Align to pick. Tests call this without drawing the row.
+pub(crate) fn refresh_align(app: &SolveApp, d: &mut Dialog) {
+    let message = tr!("move.align_face");
+    if !face_orient(d) {
+        d.extra.remove("align_frame");
+        if d.error.as_deref() == Some(message) {
+            d.error = None;
+        }
+        return;
+    }
+    let Some(sel) = align_sel(d).cloned() else {
+        d.extra.remove("align_frame");
+        if d.error.as_deref() == Some(message) {
+            d.error = None;
+        }
+        return;
+    };
+    match frame_of_face(app, &sel) {
+        Some(frame) => {
+            d.extra.insert("align_frame".into(), frame);
+            if d.error.as_deref() == Some(message) {
+                d.error = None;
+            }
+        }
+        None => {
+            d.extra.remove("align_frame");
+            d.error = Some(message.to_string());
+        }
+    }
+}
+
+fn face_orient(d: &Dialog) -> bool {
+    d.extra.get("orient").and_then(Value::as_str) == Some("face")
+}
+
+fn place_on_face(d: &Dialog) -> bool {
+    d.extra.get("align_place").and_then(Value::as_str) == Some("face")
+}
+
+fn align_sel(d: &Dialog) -> Option<&Sel> {
+    d.inputs.iter().find(|i| i.label == ALIGN).and_then(|i| i.items.first())
+}
+
+fn pivot_item(d: &Dialog) -> Option<&Sel> {
+    d.inputs.iter().find(|i| i.label == "Pivot").and_then(|i| i.items.first())
+}
+
+fn align_basis(d: &Dialog) -> [Vec3; 3] {
+    align_point(d, "x").zip(align_point(d, "y")).zip(align_point(d, "z")).map(|((x, y), z)| [x, y, z]).unwrap_or([Vec3::X, Vec3::Y, Vec3::Z])
+}
+
+fn align_point(d: &Dialog, key: &str) -> Option<Vec3> {
+    let a = d.extra.get("align_frame")?.get(key)?.as_array()?;
+    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|v| v.is_finite());
+    Some(Vec3::new(n(0)?, n(1)?, n(2)?))
+}
+
+fn saved_align(d: &Dialog) -> Option<Sel> {
+    serde_json::from_value(d.extra.get("align_saved")?.clone()).ok()
+}
+
+fn ensure_align_input(d: &mut Dialog, focus: bool) {
+    let Kind::Move { mode, .. } = d.kind else { return };
+    let want = face_orient(d) && matches!(mode, FREE | TRANSLATE);
+    let has = d.inputs.iter().position(|i| i.label == ALIGN);
+    if want && has.is_none() {
+        d.inputs.push(SelInput::new(ALIGN, PLANAR_FACES | FACES, false).tip("move.align_to_tip"));
+        if focus && !bodies_empty(d) {
+            d.active = d.inputs.len() - 1;
+        }
+    } else if !want && let Some(i) = has {
+        d.inputs.remove(i);
+        if d.active >= d.inputs.len() {
+            d.active = d.inputs.len().saturating_sub(1);
+        }
+    }
+}
+
+fn restore_align(d: &mut Dialog, align: Option<Sel>) {
+    let Kind::Move { mode, .. } = d.kind else { return };
+    if !face_orient(d) || !matches!(mode, FREE | TRANSLATE) {
+        if let Some(sel) = align
+            && let Ok(value) = serde_json::to_value(sel)
+        {
+            d.extra.insert("align_saved".into(), value);
+        }
+        d.inputs.retain(|i| i.label != ALIGN);
+        return;
+    }
+    ensure_align_input(d, false);
+    if let Some(sel) = align
+        && let Some(input) = d.inputs.iter_mut().find(|i| i.label == ALIGN)
+    {
+        input.items = vec![sel];
+    }
+    d.extra.remove("align_saved");
+}
+
+fn frame_of_face(app: &SolveApp, sel: &Sel) -> Option<Value> {
+    let Sel::Face { body, index, point } = sel else { return None };
+    let st = crate::open_meshing::session_world(&app.session);
+    let owner = st.body(body)?;
+    if let Some(plane) = owner.body.planar_face(*index) {
+        let axes = solidcraft_engine::cmd::move_frame::axes_of_plane(&plane)?;
+        let centroid = solidcraft_engine::cmd::move_frame::face_mesh_centroid(&owner.mesh(), *index).unwrap_or(plane.origin);
+        return Some(frame_json(axes, centroid, *point));
+    }
+    let surface = solidcraft_engine::kernel::guard("align face", || Ok(solidcraft_engine::kernel::face_surface(&owner.body, *index))).ok()??;
+    let solidcraft_engine::kernel::FaceSurface::Cylinder { origin, axis, .. } = surface else { return None };
+    let axes = solidcraft_engine::cmd::move_frame::axes_of_cylinder(origin, Vec3::from(axis), *point)?;
+    let centroid = solidcraft_engine::cmd::move_frame::face_mesh_centroid(&owner.mesh(), *index)
+        .map(|centre| origin + axes[2] * (centre - origin).dot(axes[2]))
+        .unwrap_or_else(|| origin + axes[2] * (*point - origin).dot(axes[2]));
+    Some(frame_json(axes, centroid, *point))
+}
+
+fn frame_json(axes: [Vec3; 3], centroid: Vec3, point: Vec3) -> Value {
+    let v = |p: Vec3| json!([p.x, p.y, p.z]);
+    json!({"x": v(axes[0]), "y": v(axes[1]), "z": v(axes[2]), "centroid": v(centroid), "point": v(point)})
 }
 
 #[cfg(test)]
