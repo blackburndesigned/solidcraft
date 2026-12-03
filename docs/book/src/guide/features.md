@@ -632,6 +632,8 @@ while you pick. The handles move to the new pivot and the preview resumes. The p
 saved as **Custom** coordinates, which you can also type or edit. **OK** applies the
 preview; **Esc** discards it.
 
+**Move/Copy** can aim its triad at a face. Set **Orientation** to **Face** and pick a planar face, on the selection or on another body. Z then follows that face's normal, and X and Y lie in the face, so a distance moves straight off the face or across it. **Triad on** can sit the triad at the face's centre. **World** puts the triad back on the world axes. A cylinder is accepted too: Z follows the cylinder's axis. The move is saved as that distance and turn, so the timeline rebuilds the same placement. A script passes `frame` to `solid.move`.
+
 Press **Delete** on anything selected (bodies, faces, sketches, features, planes, components,
 canvases). It runs as one undoable step and lists the features that would go with it or fail.
 

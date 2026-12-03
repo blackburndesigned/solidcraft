@@ -78,6 +78,21 @@ struct Cached {
     points: Option<Vec<Vec3>>,
 }
 
+/// The triad axes of a Move `frame`, when it names them. `None` when there is no frame, or the
+/// frame is a face point this preview does not resolve.
+fn face_frame(params: &Value) -> Option<[Vec3; 3]> {
+    let frame = params.get("frame")?;
+    let axis = |key: &str| {
+        let a = frame.get(key)?.as_array()?;
+        if a.len() != 3 {
+            return None;
+        }
+        let n = |i: usize| a.get(i)?.as_f64().filter(|v| v.is_finite());
+        Some(Vec3::new(n(0)?, n(1)?, n(2)?))
+    };
+    Some([axis("x")?, axis("y")?, axis("z")?])
+}
+
 /// Whether `commands` are a Move's preview (the one command this module draws).
 pub(crate) fn is_move(commands: &[(String, Value)]) -> bool {
     match commands {
@@ -248,13 +263,24 @@ impl MovePreview {
             None => None,
             _ => return None,
         };
-        let axis = given_axis.unwrap_or(Vec3::Z);
         let angle = match params.get("angle") {
             None | Some(Value::Null) => 0.0,
             Some(Value::String(e)) => doc.eval(e, Kind::Angle).ok()?,
             Some(Value::Number(n)) => doc.eval(&n.to_string(), Kind::Angle).ok()?,
             _ => return None,
         };
+        // A face frame stores distances and the turn's axis along the triad. The drawing reads
+        // world vectors, so fold the frame in here. A frame without axes is the command's to
+        // resolve (a face point); this fast path leaves that to the evaluated preview.
+        let (translate, given_axis) = if params.get("frame").is_some() {
+            let [x, y, z] = face_frame(params)?;
+            let translate = x * translate.x + y * translate.y + z * translate.z;
+            let given_axis = given_axis.map(|local| x * local.x + y * local.y + z * local.z);
+            (translate, given_axis)
+        } else {
+            (translate, given_axis)
+        };
+        let axis = given_axis.unwrap_or(Vec3::Z);
         if !(translate.is_finite() && axis.is_finite() && angle.is_finite() && origin.is_none_or(|o| o.is_finite()))
             || (angle != 0.0 && axis.normalized().is_none())
         {
@@ -562,6 +588,8 @@ mod tests {
             json!({"bodies": ["Plate", "Pin"], "translate": [0, 0, 0]}),
             json!({"bodies": ["Pin"], "origin": [0, 0, 0], "axis": [1, 0, 0], "angle": "90 deg", "translate": [0, 0, 0]}),
             turn_and_move()[0].1.clone(),
+            // 10 mm along a tilted triad Z, not world Z. The preview must match the command.
+            json!({"bodies": ["Plate"], "frame": {"x": [0.8, -0.6, 0.0], "y": [0.0, 0.0, -1.0], "z": [0.6, 0.8, 0.0]}, "translate": ["0 mm", "0 mm", "10 mm"]}),
         ] {
             let built = MovePreview::default().compute(&gpu, &[("solid.move".to_string(), p.clone())], c).expect("taken here").expect("built");
             assert!(built.layer.is_some(), "{p}");

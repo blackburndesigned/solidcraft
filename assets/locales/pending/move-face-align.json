@@ -1,0 +1,90 @@
+{
+  "en": {
+    "move.align_face": "Align to a planar face, or a cylinder.",
+    "move.align_to": "Align to",
+    "move.align_to_tip": "Pick a planar face or a cylinder. Z follows the face normal or the cylinder axis, and X and Y lie across it.",
+    "move.orientation": "Orientation",
+    "move.orientation.face": "Face",
+    "move.orientation.world": "World",
+    "move.triad_on": "Triad on",
+    "move.triad_on.face": "Face centre",
+    "move.triad_on.selection": "Selection"
+  },
+  "de": {
+    "move.align_face": "An einer ebenen Fläche oder einem Zylinder ausrichten.",
+    "move.align_to": "Ausrichten an",
+    "move.align_to_tip": "Eine ebene Fläche oder einen Zylinder wählen. Z folgt der Flächennormalen oder der Zylinderachse, X und Y liegen quer dazu.",
+    "move.orientation": "Ausrichtung",
+    "move.orientation.face": "Fläche",
+    "move.orientation.world": "Welt",
+    "move.triad_on": "Triade auf",
+    "move.triad_on.face": "Flächenmitte",
+    "move.triad_on.selection": "Auswahl"
+  },
+  "ar": {
+    "move.align_face": "حاذِ إلى وجه مستوٍ أو أسطوانة.",
+    "move.align_to": "المحاذاة إلى",
+    "move.align_to_tip": "اختر وجهاً مستوياً أو أسطوانة. يتبع Z ناظم الوجه أو محور الأسطوانة، ويقع X وY عبره.",
+    "move.orientation": "الاتجاه",
+    "move.orientation.face": "وجه",
+    "move.orientation.world": "العالم",
+    "move.triad_on": "موضع الثلاثي",
+    "move.triad_on.face": "مركز الوجه",
+    "move.triad_on.selection": "التحديد"
+  },
+  "he": {
+    "move.align_face": "ישרו אל פאה מישורית או גליל.",
+    "move.align_to": "יישור אל",
+    "move.align_to_tip": "בחרו פאה מישורית או גליל. Z עוקב אחר הנורמל של הפאה או ציר הגליל, ו-X ו-Y ניצבים לו.",
+    "move.orientation": "כיוון",
+    "move.orientation.face": "פאה",
+    "move.orientation.world": "עולם",
+    "move.triad_on": "מיקום השלשה",
+    "move.triad_on.face": "מרכז הפאה",
+    "move.triad_on.selection": "הבחירה"
+  },
+  "ja": {
+    "move.align_face": "平面または円柱に合わせてください。",
+    "move.align_to": "合わせ先",
+    "move.align_to_tip": "平面または円柱を選びます。Zは面の法線または円柱の軸に沿い、XとYはそれに直交します。",
+    "move.orientation": "向き",
+    "move.orientation.face": "面",
+    "move.orientation.world": "ワールド",
+    "move.triad_on": "トライアドの位置",
+    "move.triad_on.face": "面の中心",
+    "move.triad_on.selection": "選択"
+  },
+  "vi": {
+    "move.align_face": "Hãy căn theo một mặt phẳng hoặc một hình trụ.",
+    "move.align_to": "Căn theo",
+    "move.align_to_tip": "Chọn một mặt phẳng hoặc một hình trụ. Z theo pháp tuyến của mặt hoặc trục hình trụ, X và Y nằm ngang theo hướng đó.",
+    "move.orientation": "Hướng",
+    "move.orientation.face": "Mặt",
+    "move.orientation.world": "Thế giới",
+    "move.triad_on": "Triad tại",
+    "move.triad_on.face": "Tâm mặt",
+    "move.triad_on.selection": "Vùng chọn"
+  },
+  "zh": {
+    "move.align_face": "请对齐到一个平面或圆柱面。",
+    "move.align_to": "对齐到",
+    "move.align_to_tip": "选取一个平面或圆柱面。Z 沿面的法线或圆柱的轴线，X 和 Y 与其垂直。",
+    "move.orientation": "方向",
+    "move.orientation.face": "面",
+    "move.orientation.world": "世界",
+    "move.triad_on": "控件位置",
+    "move.triad_on.face": "面的中心",
+    "move.triad_on.selection": "所选对象"
+  },
+  "ko": {
+    "move.align_face": "평면 또는 원통에 맞춥니다.",
+    "move.align_to": "정렬 대상",
+    "move.align_to_tip": "평면 또는 원통을 선택합니다. Z는 면의 법선 또는 원통 축을 따르고 X와 Y는 그에 수직입니다.",
+    "move.orientation": "방향",
+    "move.orientation.face": "면",
+    "move.orientation.world": "월드",
+    "move.triad_on": "트라이어드 위치",
+    "move.triad_on.face": "면 중심",
+    "move.triad_on.selection": "선택"
+  }
+}

@@ -1203,6 +1203,12 @@ pub fn to_local(s: &Session, id: &str, params: &Value) -> crate::Result<Option<V
 }
 
 fn to_local_unchecked(s: &Session, id: &str, params: &Value) -> crate::Result<Option<Value>> {
+    // A face frame is world axes and distances. Resolve it before this maps those into a
+    // component, so the mapping sees the same world move a frame-less call would.
+    if let Some(resolved) = move_frame_world(s, id, params)? {
+        let mapped = to_local_unchecked(s, id, &resolved)?;
+        return Ok(Some(mapped.unwrap_or(resolved)));
+    }
     if id == TRANSFORM_FACE {
         return transform_face_local(s, params, None).map(Some);
     }
@@ -1373,6 +1379,22 @@ fn edited_copy_frames<'a>(s: &'a Session, params: &Value) -> Option<&'a [Mat]> {
         && names.len() == bodies.len()
         && names.iter().zip(bodies).all(|(name, body)| name.as_str() == Some(&**body)))
     .then_some(copy_frames.as_slice())
+}
+
+/// `solid.move`'s `frame`, or the same inside `timeline.redefine`, written out as a world move.
+/// `None` when the parameters have no frame.
+fn move_frame_world(s: &Session, id: &str, params: &Value) -> crate::Result<Option<Value>> {
+    if id == "solid.move" {
+        return crate::cmd::move_frame::resolve(s, params);
+    }
+    if id == "timeline.redefine" && params.get("command").and_then(Value::as_str) == Some("solid.move") {
+        let Some(inner) = params.get("params") else { return Ok(None) };
+        let Some(resolved) = crate::cmd::move_frame::resolve(s, inner)? else { return Ok(None) };
+        let mut out = params.clone();
+        out["params"] = resolved;
+        return Ok(Some(out));
+    }
+    Ok(None)
 }
 
 /// [`to_local`] on the placed model `world`.

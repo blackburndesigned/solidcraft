@@ -521,6 +521,7 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
         // Object (above), Selection, then the Move Type and its own picks.
         input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, 0..1);
         crate::dialogs_move::type_row(app, d, ui);
+        crate::dialogs_move::orientation_row(app, d, ui);
         let n = d.inputs.len();
         input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, 1..n);
     } else if matches!(d.kind, Kind::TransformFace { .. }) {
