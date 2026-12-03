@@ -526,7 +526,9 @@ pub fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, Stri
         let has_expr = !chained && ["translate", "origin", "angle"].into_iter().filter_map(|k| p.get(k)).any(has_param_ref);
         let mut moved = Vec::new();
         if !is_identity(&m) || has_expr {
-            let matrix = chained.then(|| matrix_rows(&m));
+            // A face frame's distances are along the triad. occurrence.move reads world vectors,
+            // so a framed move is sent as the world matrix `transform` already resolved.
+            let matrix = (chained || p.get("frame").is_some()).then(|| matrix_rows(&m));
             for path in &places {
                 let Some(&occurrence) = path.last() else { continue };
                 moved.push(occurrence);
